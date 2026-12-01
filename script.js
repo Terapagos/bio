@@ -29,7 +29,7 @@ function renderActivityText(value) {
 async function fetchKenmeiActivity() {
   const activityFeed = document.getElementById('activity-feed');
   try {
-    const response = await fetch('https://bio-backend.fly.dev/get-activity');
+    const response = await fetch('https://bio-backend.fly.dev/get-activity', {signal: AbortSignal.timeout(15000)});
     if (!response.ok) throw new Error('Network response was not ok');
     const activities = await response.json();
     if (!activities?.length) {
@@ -85,7 +85,7 @@ function setupMusicPlayer() {
 
   const audioElements = songs.map(song => {
     const audio = new Audio(song.url);
-    audio.preload = "auto";
+    audio.preload = "metadata";
     return audio;
   });
 
@@ -107,9 +107,8 @@ function setupMusicPlayer() {
   }
 
   function playCurrentSong() {
-    audioElements[currentSongIndex].play().catch(err => console.error("Play failed:", err));
-    isPlaying = true;
-    updatePlayPauseIcon();
+    const audio = audioElements[currentSongIndex];
+    audio.play().catch(err => { if (audio === audioElements[currentSongIndex]) { isPlaying = false; updatePlayPauseIcon(); } console.error("Play failed:", err); });
   }
 
   function pauseCurrentSong() {
@@ -126,15 +125,17 @@ function setupMusicPlayer() {
     }
   }
 
-  function changeSong(newIndex) {
+  function changeSong(newIndex, resume = isPlaying) {
     pauseCurrentSong();
     audioElements[currentSongIndex].currentTime = 0;
     currentSongIndex = (newIndex + songs.length) % songs.length;
     updateSongDisplay();
     const currentAudio = audioElements[currentSongIndex];
-    progressBar.max = currentAudio.duration;
+    progressBar.max = Number.isFinite(currentAudio.duration) ? currentAudio.duration : 0;
+    progressBar.value = 0;
+    currentTimeDisplay.textContent = "0:00";
     totalTimeDisplay.textContent = formatTime(currentAudio.duration);
-    if (isPlaying) playCurrentSong();
+    if (resume) playCurrentSong();
   }
 
   playPauseBtn.addEventListener("click", togglePlayPause);
@@ -149,6 +150,8 @@ function setupMusicPlayer() {
   });
 
   audioElements.forEach((audio, index) => {
+    audio.addEventListener("play", () => { if (index === currentSongIndex) { isPlaying = true; updatePlayPauseIcon(); } });
+    audio.addEventListener("pause", () => { if (index === currentSongIndex) { isPlaying = false; updatePlayPauseIcon(); } });
     audio.addEventListener("loadedmetadata", () => {
       if (index === currentSongIndex) {
         progressBar.max = audio.duration;
@@ -162,7 +165,7 @@ function setupMusicPlayer() {
       }
     });
     audio.addEventListener("ended", () => {
-      changeSong(currentSongIndex + 1);
+      if (index === currentSongIndex) changeSong(currentSongIndex + 1, true);
     });
   });
 
@@ -171,6 +174,7 @@ function setupMusicPlayer() {
   });
 
   function formatTime(seconds) {
+    if (!Number.isFinite(seconds) || seconds < 0) return "0:00";
     const minutes = Math.floor(seconds / 60);
     const secs = Math.floor(seconds % 60);
     return `${minutes}:${secs.toString().padStart(2, "0")}`;
@@ -181,7 +185,8 @@ function setupMusicPlayer() {
 }
 async function fetchLanyardStatus() {
   try {
-    const res = await fetch('https://api.lanyard.rest/v1/users/313316940238028800');
+    const res = await fetch('https://api.lanyard.rest/v1/users/313316940238028800', {signal: AbortSignal.timeout(10000)});
+    if (!res.ok) throw new Error("Status unavailable");
     const data = await res.json();
 
     const statusDiv = document.getElementById('activity-status');
@@ -194,19 +199,20 @@ async function fetchLanyardStatus() {
 
         statusDiv.textContent = `Playing ${activityName}`;
       } else {
-        statusDiv.textContent = 'Offline';
+        statusDiv.textContent = data.data.discord_status === 'offline' ? 'Offline' : 'Online';
       }
     } else {
       statusDiv.textContent = 'Offline';
     }
   } catch (err) {
     console.error(err);
-    document.getElementById('activity-status').textContent = 'Offline';
+    document.getElementById('activity-status').textContent = 'Status unavailable';
   }
 }
 
 // Call it once on page load
 fetchLanyardStatus();
+setInterval(() => { if (!document.hidden) fetchLanyardStatus(); }, 60000);
 
 // --- Initialize everything ---
 document.addEventListener('DOMContentLoaded', () => {
